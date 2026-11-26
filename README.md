@@ -1,58 +1,82 @@
-# Echo Extension Template
+# LRCLIB lyrics for Echo
 
-This is a template for creating an Echo extension. It includes a basic structure for the extension,
-so you do not have to start from scratch.
+> **Status: PASSED.** Endpoint verified on 2026-11-26, unit tests and build green.
 
-## Getting Started
+An independently installable [Echo](https://github.com/brahmkshatriya/echo) lyrics extension.
+One provider per repository, built on Echo's official `LyricsClient` API.
 
-### 1. you can clone this repository.
-Clone this repository and name it as you want.
+| | |
+|---|---|
+| Extension id | `echo_lyrics_lrclib` |
+| Extension class | `dev.brahmkshatriya.echo.extension.LrcLibExtension` |
+| Echo type | `lyrics` |
+| Repository | https://github.com/ram22002/Echo-Lyrics-LRCLIB |
+| Licence | GPL-3.0 (see `LICENSE`, `NOTICE`) |
 
-### 2. Configure the [gradle.properties](gradle.properties)
-The file will have the following properties:
-- `extType` - The type of the extension you want to create. It can be `music`, `tracker`
-  or `lyrics`. More information can be found
-  in [`Extension<*>`](https://github.com/brahmkshatriya/echo/blob/main/common/src/main/java/dev/brahmkshatriya/echo/common/Extension.kt#L33-L43)
-  java doc.
-- `extId` - The id of the extension. (Do not use spaces or special characters)
-- `extClass` - The class of the extension. This should be the class that you inherit client
-  interfaces to. For example in this template, it
-  is [`TestExtension`](ext/src/main/java/dev/brahmkshatriya/echo/extension/TestExtension.kt).
-- `extIcon` - (Optional) The icon of the extension. Will be cropped into a circle.
-- `extName` - The name of the extension.
-- `extDescription` - The description of the extension.
-- `extAuthor` - The author of the extension.
-- `extAuthorUrl` - (Optional) The author's website.
-- `extRepoUrl` - (Optional) The repository URL of the extension.
-- `extUpdateUrl` - (Optional) The update URL of the extension. The following urls are supported:
-    - Github : https://api.github.com/repos/your_username/your_extension_repo/releases
+## What it does
 
-### 3. Implement the extension
-Here's where the fun begins. Echo checks for `Client` interfaces that your extension implemented to know if your extension supports the feature or not.
+Synced and plain lyrics from LRCLIB, the open lyrics database.
 
-- What are `Client` interfaces?
-  - These are interfaces that include functions your extension need to implement (`override fun`).
-  - For example, if you want to create a lyrics extension, you need to implement the `LyricsClient` interface.
-- What interfaces are available?
-  - By default, the [`TestExtension`](ext/src/main/java/dev/brahmkshatriya/echo/extension/TestExtension.kt) implements the `ExtensionClient` interface.
-  - Pro tip: Hover over the interface to see the documentation, Click on every one things that is clickable to dive deep into the rabbit hole.
-  - You can find all the available interfaces, for:
-      - Music Extension - [here](https://github.com/brahmkshatriya/echo/blob/main/common/src/main/java/dev/brahmkshatriya/echo/common/Extension.kt#L65-L117)
-      - Tracker Extension - [here](https://github.com/brahmkshatriya/echo/blob/main/common/src/main/java/dev/brahmkshatriya/echo/common/Extension.kt#L123-L137)
-      - Lyrics Extension - [here](https://github.com/brahmkshatriya/echo/blob/main/common/src/main/java/dev/brahmkshatriya/echo/common/Extension.kt#L143-L156)
+It returns candidate lyrics for the playing track, then loads the selected candidate as
+Echo's `Lyrics.Timed`, `Lyrics.WordByWord` or `Lyrics.Simple`. Playback is never touched:
+the extension only supplies timestamps, Echo handles seeking and the player.
 
-The best example of how to implement an extension should be the [Spotify Extension](https://github.com/brahmkshatriya/echo-spotify-extension/blob/main/ext/src/main/java/dev/brahmkshatriya/echo/extension/SpotifyExtension.kt).
+## Upstream API
 
-### 4. Testing the extension
-There are two ways to test the extension:
-- **Local testing**: You can test the extension locally by running the tests in the [`ExtensionUnitTest`](ext/src/test/java/dev/brahmkshatriya/echo/extension/ExtensionUnitTest.kt) class.
-- **App testing**: You can test the extension in the Echo app by building & installing the `app` & then opening Echo app.
+| Method | Endpoint | Parameters | Auth | Audit result |
+|---|---|---|---|---|
+| GET | https://lrclib.net/api/get | track_name, artist_name, album_name, duration | none | 200 / 404 |
+| GET | https://lrclib.net/api/get/{id} | record id | none | 200 |
+| GET | https://lrclib.net/api/search | track_name, artist_name | none | 200 |
 
-### 5. Publishing the extension
-This template includes a GitHub Actions workflow that will automatically build and publish the extension to GitHub releases when you make a new commit. You can find the workflow file [here](.github/workflows/build.yml).
-You need to do the following steps to publish the extension:
-- Enable `Read & write permissions` for workflows in the repository settings (Settings -> Actions -> General -> Workflow Permissions).
-- Generate a keystore file : https://developer.android.com/studio/publish/app-signing#generate-key
-- Add action secrets in the repository settings (Settings -> Secrets and variables -> Actions -> New repository secret):
-    - `KEYSTORE_B64` - The base64 encoded keystore file. [How to](https://stackoverflow.com/a/70396534)
-    - `PASSWORD` - The password of the keystore file.
+No endpoint is invented. Every request in `LrcLibSource.kt` matches the
+upstream behaviour recorded in the project audit
+(`docs/lyrics/PROVIDER_COMPATIBILITY_MATRIX.md`).
+
+## Install
+
+1. Download the `.eapk` from this repository's Releases.
+2. In Echo: **Settings → Extensions → Install** and pick the file.
+3. Open a track, open lyrics, and select **LRCLIB** as the source.
+
+Echo keeps one entry per lyrics extension, with its own enable switch and its position in
+the extension list. That is the provider list; one repository cannot add entries for the
+others.
+
+## Build
+
+```bash
+./gradlew :ext:test        # unit tests (offline)
+./gradlew :ext:shadowJar   # the extension plugin jar
+./gradlew :app:assembleDebug   # the .eapk (needs the Android SDK)
+```
+
+Version metadata is derived from git: `version_code` is the commit count and `version` is
+`v<short hash>`, exactly like the official template.
+
+## Test
+
+* `./gradlew :ext:test` runs parser, matching and codec tests with fixtures only.
+* `./gradlew :ext:test -Decho.live=1` additionally runs `LiveApiTest`, which performs a
+  real request. It is skipped by default so CI stays deterministic and the upstream is not
+  polled on every push.
+
+## Settings
+
+All settings are optional unless stated. Values live in Echo's per-extension store;
+no credential is ever bundled with the extension.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| API endpoint | override the LRCLIB base URL | blank |
+
+## Limitations
+
+* Echo has no field for translations or romanization; when a provider offers them they are merged into the line text behind a setting, or exposed in `Lyrics.extras`.
+* Echo stores one lyrics source per track. Automatic fallback between two installed lyrics extensions is decided by Echo, not by this extension.
+
+## Notes
+
+Written in Kotlin for Echo's extension API. The upstream service is not affiliated with
+this project; usage is subject to that service's terms and nothing here bypasses
+authentication, payment or DRM.
