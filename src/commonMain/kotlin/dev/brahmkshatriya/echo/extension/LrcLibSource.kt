@@ -100,7 +100,7 @@ internal class LrcLibSource : LyricsSource {
         subtitle = buildString {
             append(candidate.artist.ifBlank { "unknown artist" })
             append(" • ")
-            append(if (syncText != null) "synced" else "plain")
+            append(if (syncText != null) (if (Lrc.parse(syncText).any { it.words.size > 1 }) "Word-synced" else "Synced") else "Plain")
         },
         content = null,
         extras = mapOf("id" to id.toString()),

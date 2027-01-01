@@ -17,8 +17,8 @@ val echo_lyrics_lrclib = extension {
     )
     val lyricsSettings = LyricsSettings(
         strings = mapOf(LrcLibSource.KEY_ENDPOINT to { endpoint.value }),
-        booleans = mapOf(),
-        ints = mapOf(),
+        booleans = emptyMap(),
+        ints = emptyMap(),
     )
     val source: LyricsSource = LrcLibSource()
 

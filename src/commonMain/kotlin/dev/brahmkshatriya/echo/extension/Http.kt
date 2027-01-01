@@ -43,7 +43,7 @@ internal class LyricsException(message: String) : Exception(message)
 internal object Http {
 
     const val NAME = "LRCLIB"
-    const val VERSION = "1.1.0"
+    const val VERSION = "1.1.1"
     const val UA = "\$NAME/\$VERSION (Echo lyrics extension; +https://github.com/ram22002/Echo-Lyrics-LRCLIB)"
 
     val json = Json {
