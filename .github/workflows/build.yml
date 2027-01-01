@@ -29,7 +29,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run checks, tests, and package .ewasm
-        run: ./gradlew --no-daemon wasmWasiWasmtimeTest echoCheck echoPackage
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon wasmWasiWasmtimeTest echoCheck echoPackage
 
       - name: Upload .ewasm package artifact
         uses: actions/upload-artifact@v4
