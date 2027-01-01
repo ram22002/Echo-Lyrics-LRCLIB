@@ -23,7 +23,7 @@ internal object Match {
     private val FEAT = Regex("""\b(feat\.?|ft\.?|featuring|with)\b.*$""", RegexOption.IGNORE_CASE)
     private val NOISE = Regex("""\b(official|video|lyrics?|audio|visualizer|remaster(ed)?|mv)\b""", RegexOption.IGNORE_CASE)
     private val WHITESPACE = Regex("""\s+""")
-    private val PUNCT = Regex("""[!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~·•・、，。！？：；“”‘’（）【】《》]""")
+    private val PUNCT_CHARS = "!\"#\$%&'()*+,-./:;<=>?@[\\]^_\`{|}~·•・、，。！？：；“”‘’（）【】《》".toSet()
 
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
@@ -32,7 +32,7 @@ internal object Match {
         text = BRACKETS.replace(text, " ")
         text = FEAT.replace(text, " ")
         text = NOISE.replace(text, " ")
-        text = PUNCT.replace(text, " ")
+        text = buildString(text.length) { for (ch in text) append(if (ch in PUNCT_CHARS) ' ' else ch) }
         return WHITESPACE.replace(text, " ").trim()
     }
 
