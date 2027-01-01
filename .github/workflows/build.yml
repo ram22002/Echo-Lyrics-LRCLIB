@@ -1,91 +1,75 @@
-name: build
+name: Build and Release
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: zulu
-          java-version: 17
-          cache: gradle
-      - name: Unit tests
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :ext:test --stacktrace
-      - name: Plugin jar
-        run: ./gradlew :ext:shadowJar --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: echo_lyrics_lrclib-jar
-          path: ext/build/libs/*.jar
+permissions:
+  contents: write
 
-  release:
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+jobs:
+  build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
         with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run checks, tests, and package .ewasm
+        run: ./gradlew --no-daemon wasmWasiWasmtimeTest echoCheck echoPackage
+
+      - name: Upload .ewasm package artifact
+        uses: actions/upload-artifact@v4
         with:
-          distribution: zulu
-          java-version: 17
-          cache: gradle
-      - name: Build eapk
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          PASSWORD: ${{ secrets.PASSWORD }}
+          name: echo-extension-package
+          path: build/echo/*.ewasm
+          if-no-files-found: error
+
+      - name: Prepare release metadata
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: bash
         run: |
-          chmod +x ./gradlew
-          version=$(git rev-parse --short HEAD)
-          args=()
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$PASSWORD" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/signing-key.jks"
-            # Only sign when the secrets really open alias key0; a stale secret pair must not
-            # turn the build red, and an unsigned artifact is still installable.
-            if keytool -list -keystore "$GITHUB_WORKSPACE/signing-key.jks" \
-                -storepass "$PASSWORD" -alias key0 > /dev/null 2>&1; then
-              args=(
-                -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/signing-key.jks"
-                -Pandroid.injected.signing.store.password="$PASSWORD"
-                -Pandroid.injected.signing.key.alias=key0
-                -Pandroid.injected.signing.key.password="$PASSWORD"
-              )
-            else
-              echo "::warning::KEYSTORE_B64 and PASSWORD do not open alias key0; building an unsigned .eapk."
-              echo "--- keystore diagnostics ---"
-              stat -c 'keystore bytes: %s' "$GITHUB_WORKSPACE/signing-key.jks" || true
-              head -c 8 "$GITHUB_WORKSPACE/signing-key.jks" | od -An -tx1 || true
-              keytool -list -keystore "$GITHUB_WORKSPACE/signing-key.jks" -storepass "$PASSWORD" 2>&1 | head -12 || true
-              echo "--- end diagnostics ---"
-            fi
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+            title="Release $tag"
+            make_latest="true"
+            is_prerelease="false"
+          else
+            short_sha="${GITHUB_SHA::7}"
+            tag="nightly-$short_sha"
+            title="Nightly $short_sha"
+            make_latest="false"
+            is_prerelease="true"
           fi
-          ./gradlew :app:assembleDebug "${args[@]}"
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/echo_lyrics_lrclib-$version.eapk"
-      - name: Publish release
-        if: hashFiles('dist/*.eapk') != ''
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=$title" >> "$GITHUB_ENV"
+          echo "MAKE_LATEST=$make_latest" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=$is_prerelease" >> "$GITHUB_ENV"
+          printf '## %s\n\n%s\n' "$title" "$GITHUB_EVENT_HEAD_COMMIT_MESSAGE" > release-notes.txt
+        env:
+          GITHUB_EVENT_HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.sha }}
-          name: LRCLIB ${{ github.sha }}
-          files: dist/*.eapk
-          generate_release_notes: true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: echo_lyrics_lrclib-eapk
-          path: dist/*.eapk
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TITLE }}
+          body_path: release-notes.txt
+          make_latest: ${{ env.MAKE_LATEST }}
+          prerelease: ${{ env.IS_PRERELEASE }}
+          files: build/echo/*.ewasm

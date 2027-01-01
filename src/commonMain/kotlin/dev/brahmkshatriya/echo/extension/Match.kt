@@ -1,7 +1,6 @@
 package dev.brahmkshatriya.echo.extension
 
-import java.text.Normalizer
-import java.util.Locale
+import dev.brahmkshatriya.echo.models.Track
 
 /** Candidate metadata as returned by a provider. */
 internal data class Candidate(
@@ -24,16 +23,11 @@ internal object Match {
     private val FEAT = Regex("""\b(feat\.?|ft\.?|featuring|with)\b.*$""", RegexOption.IGNORE_CASE)
     private val NOISE = Regex("""\b(official|video|lyrics?|audio|visualizer|remaster(ed)?|mv)\b""", RegexOption.IGNORE_CASE)
     private val WHITESPACE = Regex("""\s+""")
-    private val PUNCT = Regex("""[\p{Punct}·•・、，。！？：；“”‘’（）【】《》]""")
+    private val PUNCT = Regex("""[!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~·•・、，。！？：；“”‘’（）【】《》]""")
 
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
-        var text = Normalizer.normalize(raw, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
-        // Fold accents so "Ünïcode" and "unicode" match, then keep the composed form.
-        text = Normalizer.normalize(
-            removeMarks(Normalizer.normalize(text, Normalizer.Form.NFD)),
-            Normalizer.Form.NFC,
-        )
+        var text = foldLatin(raw.lowercase())
         text = text.replace('_', ' ')
         text = BRACKETS.replace(text, " ")
         text = FEAT.replace(text, " ")
@@ -103,10 +97,24 @@ internal object Match {
         return titleScore(query.title, candidate.title) == 5 && duration >= 0
     }
 
-    private fun removeMarks(text: String): String {
+    private fun foldLatin(text: String): String {
         val builder = StringBuilder(text.length)
         for (char in text) {
-            if (Character.getType(char) != Character.NON_SPACING_MARK.toInt()) builder.append(char)
+            if (char.code in 0x0300..0x036F) continue
+            builder.append(
+                when (char) {
+                    in 'à'..'å' -> 'a'
+                    'ç' -> 'c'
+                    in 'è'..'ë' -> 'e'
+                    in 'ì'..'ï' -> 'i'
+                    'ñ' -> 'n'
+                    in 'ò'..'ö', 'ø' -> 'o'
+                    in 'ù'..'ü' -> 'u'
+                    'ý', 'ÿ' -> 'y'
+                    'ß' -> 's'
+                    else -> char
+                },
+            )
         }
         return builder.toString()
     }
@@ -136,9 +144,9 @@ internal object Match {
     }
 }
 
-internal fun dev.brahmkshatriya.echo.common.models.Track.toCandidate(): Candidate = Candidate(
+internal fun Track.toCandidate(): Candidate = Candidate(
     title = title,
     artist = artists.joinToString(", ") { it.name },
     album = album?.title.orEmpty(),
-    durationSec = (duration ?: 0L) / 1000L,
+    durationSec = (durationMs ?: 0L) / 1000L,
 )

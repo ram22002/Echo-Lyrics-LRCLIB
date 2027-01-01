@@ -1,10 +1,8 @@
 package dev.brahmkshatriya.echo.extension
 
-import dev.brahmkshatriya.echo.common.models.Lyrics
-import dev.brahmkshatriya.echo.common.models.Track
-import dev.brahmkshatriya.echo.common.settings.Setting
-import dev.brahmkshatriya.echo.common.settings.SettingTextInput
-import dev.brahmkshatriya.echo.common.settings.Settings
+import dev.brahmkshatriya.echo.models.Lyrics
+import io.ktor.client.HttpClient
+import dev.brahmkshatriya.echo.models.Track
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
@@ -17,7 +15,7 @@ internal class LrcLibSource : LyricsSource {
 
     private val throttle = Throttle(250)
 
-    override suspend fun search(track: Track, settings: Settings?): List<Lyrics> {
+    override suspend fun search(http: HttpClient, track: Track, settings: LyricsSettings?): List<Lyrics> {
         val query = track.query()
         if (query.title.isBlank()) return emptyList()
         val base = baseUrl(settings)
@@ -32,7 +30,7 @@ internal class LrcLibSource : LyricsSource {
         }
         runCatching {
             throttle.await()
-            Http.get(exact, HEADERS)
+            Http.get(http, exact, HEADERS)
         }.onSuccess { body ->
             runCatching { Http.json(body) }.getOrNull().obj()?.let { obj ->
                 parseRecord(obj)?.let { records[it.id] = it }
@@ -41,7 +39,7 @@ internal class LrcLibSource : LyricsSource {
 
         runCatching {
             throttle.await()
-            Http.get("$base" + "search?track_name=" + Http.encode(track.title) +
+            Http.get(http, "$base" + "search?track_name=" + Http.encode(track.title) +
                 "&artist_name=" + Http.encode(query.artist), HEADERS)
         }.onSuccess { body ->
             (runCatching { Http.json(body) }.getOrNull() as? JsonArray)?.objects()?.forEach { obj ->
@@ -59,13 +57,13 @@ internal class LrcLibSource : LyricsSource {
             .map { it.asLyrics() }
     }
 
-    override suspend fun load(lyrics: Lyrics, settings: Settings?): Lyrics {
+    override suspend fun load(http: HttpClient, lyrics: Lyrics, settings: LyricsSettings?): Lyrics {
         val id = lyrics.extras["id"]?.toLongOrNull()
             ?: throw LyricsException("LRCLIB candidate is missing its record id")
         val base = baseUrl(settings)
         throttle.await()
         val body = try {
-            Http.get("$base" + "get/" + id, HEADERS)
+            Http.get(http, "$base" + "get/" + id, HEADERS)
         } catch (error: HttpException) {
             if (error.code == 404) throw LyricsException("LRCLIB no longer has this record")
             throw error
@@ -73,16 +71,16 @@ internal class LrcLibSource : LyricsSource {
         val record = parseRecord(Http.json(body).obj() ?: throw LyricsException("Empty LRCLIB response"))
             ?: throw LyricsException("LRCLIB returned no lyrics for this record")
         val payload = record.payload() ?: throw LyricsException("LRCLIB record has no lyrics")
-        return lyrics.copy(lyrics = payload)
+        return lyrics.copy(content = payload)
     }
 
-    private fun baseUrl(settings: Settings?): String {
+    private fun baseUrl(settings: LyricsSettings?): String {
         val override = settings?.getString(KEY_ENDPOINT)?.trim().orEmpty()
         val base = override.ifEmpty { BASE_URL }
         return if (base.endsWith("/")) base else "$base/"
     }
 
-    private fun LrcLibRecord.payload(): Lyrics.Lyric? {
+    private fun LrcLibRecord.payload(): Lyrics.Content? {
         syncText?.let { text ->
             val lines = Lrc.parse(text)
             if (lines.isNotEmpty()) {
@@ -104,7 +102,7 @@ internal class LrcLibSource : LyricsSource {
             append(" • ")
             append(if (syncText != null) "synced" else "plain")
         },
-        lyrics = null,
+        content = null,
         extras = mapOf("id" to id.toString()),
     )
 
@@ -113,15 +111,6 @@ internal class LrcLibSource : LyricsSource {
         private const val BASE_URL = "https://lrclib.net/api/"
         private const val MAX_CANDIDATES = 5
         private val HEADERS = mapOf("Accept" to "application/json")
-
-        fun settings(): List<Setting> = listOf(
-            SettingTextInput(
-                title = "API endpoint",
-                key = KEY_ENDPOINT,
-                summary = "Leave blank for https://lrclib.net/api/",
-                defaultValue = "",
-            ),
-        )
     }
 }
 

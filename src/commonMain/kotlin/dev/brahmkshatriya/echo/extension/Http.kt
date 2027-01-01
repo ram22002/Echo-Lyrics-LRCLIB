@@ -1,6 +1,16 @@
 package dev.brahmkshatriya.echo.extension
 
-import dev.brahmkshatriya.echo.common.helpers.ContinuationCallback.Companion.await
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.contentType
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -11,14 +21,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Thrown when a request fails in a way the user should see (non-2xx, malformed body).
@@ -28,20 +32,19 @@ internal class HttpException(
     val code: Int,
     val url: String,
     val body: String,
-) : IOException("HTTP $code for $url")
+) : Exception("HTTP \$code for \$url")
 
 /** The provider has no lyrics for this candidate anymore. */
 internal class LyricsException(message: String) : Exception(message)
 
 /**
- * Small HTTP facade. One client per extension, bounded timeouts, explicit cancellation
- * through OkHttp's await(), and a shared User-Agent so upstreams can identify the client.
+ * Small HTTP facade backed by Echo's sandboxed Ktor HttpClient.
  */
 internal object Http {
 
     const val NAME = "LRCLIB"
-    const val VERSION = "1.0.0"
-    const val UA = "$NAME/$VERSION (Echo lyrics extension; +https://github.com/ram22002/Echo-Lyrics-LRCLIB)"
+    const val VERSION = "1.1.0"
+    const val UA = "\$NAME/\$VERSION (Echo lyrics extension; +https://github.com/ram22002/Echo-Lyrics-LRCLIB)"
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -49,59 +52,62 @@ internal object Http {
         explicitNulls = false
     }
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    suspend fun get(client: HttpClient, url: String, headers: Map<String, String> = emptyMap()): String =
+        execute(client, url, headers, null, null, HttpMethod.Get)
 
-    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): String =
-        execute(url, headers, null, "GET")
+    suspend fun postForm(
+        client: HttpClient,
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+    ): String = execute(client, url, headers, body, ContentType.Application.FormUrlEncoded, HttpMethod.Post)
 
-    suspend fun postForm(url: String, body: String, headers: Map<String, String> = emptyMap()): String =
-        execute(url, headers, body.toRequestBody(FORM), "POST")
-
-    suspend fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): String =
-        execute(url, headers, body.toRequestBody(JSON), "POST")
+    suspend fun postJson(
+        client: HttpClient,
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+    ): String = execute(client, url, headers, body, ContentType.Application.Json, HttpMethod.Post)
 
     private suspend fun execute(
+        client: HttpClient,
         url: String,
         headers: Map<String, String>,
-        body: RequestBody?,
-        method: String,
+        body: String?,
+        contentType: ContentType?,
+        method: HttpMethod,
     ): String {
-        val builder = Request.Builder().url(url).header("User-Agent", UA)
-        for ((key, value) in headers) builder.header(key, value)
-        if (body != null) builder.method(method, body)
-        val response = client.newCall(builder.build()).await()
-        response.use { result ->
-            val text = result.body?.string().orEmpty()
-            if (!result.isSuccessful) throw HttpException(result.code, url, text)
-            return text
+        val response = client.request(url) {
+            this.method = method
+            header(HttpHeaders.UserAgent, UA)
+            for ((key, value) in headers) header(key, value)
+            if (body != null) {
+                if (contentType != null) contentType(contentType)
+                setBody(body)
+            }
         }
+        val text = response.bodyAsText()
+        if (!response.status.isSuccess()) throw HttpException(response.status.value, url, text)
+        return text
     }
 
     fun json(text: String): JsonElement = json.parseToJsonElement(text)
 
-    /** Percent-encodes a query value.  is valid form encoding but several upstreams
-     * treat it literally, so spaces become %20 instead. */
-    fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
-    private val FORM = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
-    private val JSON = "application/json; charset=utf-8".toMediaType()
+    /** Percent-encodes a query value with %20 for spaces. */
+    fun encode(value: String): String = value.encodeURLParameter(spaceToPlus = false)
 }
 
 /** Minimum interval between two requests to the same upstream. */
 internal class Throttle(private val minIntervalMs: Long) {
-    @Volatile
-    private var lastRequest = 0L
+    private var lastMark: TimeMark? = null
 
     suspend fun await() {
-        val now = System.currentTimeMillis()
-        val wait = lastRequest + minIntervalMs - now
-        if (wait > 0) delay(wait)
-        lastRequest = System.currentTimeMillis()
+        val prev = lastMark
+        if (prev != null) {
+            val wait = minIntervalMs - prev.elapsedNow().inWholeMilliseconds
+            if (wait > 0) delay(wait)
+        }
+        lastMark = TimeSource.Monotonic.markNow()
     }
 }
 
